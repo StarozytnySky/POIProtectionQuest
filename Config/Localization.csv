@@ -1,0 +1,7 @@
+Key,File,Type,UsedInMainMenu,NoTranslate,KeepLoaded,english
+ppq_access_granted,buffs,Buff,,,,"[5EE6A8]Protected POI[-]"
+ppq_access_grantedDesc,buffs,Buff,,,,"[5EE6A8]Access granted.[-]\nYou, the quest owner, party members and recognized allies may [B8F5D0]loot, damage and interact[-] freely inside this POI.\n[FF8A80]Other players cannot.[-]"
+ppq_access_grantedTooltip,buffs,Buff,,,,"You may loot, damage and interact with this protected POI."
+ppq_access_denied,buffs,Buff,,,,"[FF8A80]POI Locked[-]"
+ppq_access_deniedDesc,buffs,Buff,,,,"[FF8A80]Access denied.[-]\nThis POI is reserved by another player’s active quest.\nOnly the quest owner, their party members and recognized allies may [B8F5D0]loot, damage or interact[-] here.\n[FF8A80]You do not have access.[-]"
+ppq_access_deniedTooltip,buffs,Buff,,,,"This POI is reserved. Only the owner, party and allies may interact."
