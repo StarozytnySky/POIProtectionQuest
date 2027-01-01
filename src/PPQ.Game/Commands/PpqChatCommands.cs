@@ -143,11 +143,13 @@ namespace POIProtectionQuest.Commands
                 return;
             }
 
+            // Any current admin can release a manual lock.
             if (PpqRuntime.Leases.ReleasePoi(lease.PoiKey))
                 PpqRuntime.SendPrivateMessage(senderEntityId, "[00D46A]PPQ[-] Manual protection released for " + lease.PoiName + ".");
             else
                 PpqRuntime.SendPrivateMessage(senderEntityId, "[FFB45E]PPQ[-] Could not release the POI.");
         }
+
 
         private static bool TryGetSender(int entityId, out object? player, out int x, out int y, out int z)
         {

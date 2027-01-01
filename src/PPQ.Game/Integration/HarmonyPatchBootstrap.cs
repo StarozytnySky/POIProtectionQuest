@@ -23,10 +23,8 @@ namespace POIProtectionQuest.Integration
 
         public int Install()
         {
-            // Hard targets first (QuestEventManager lifecycle)
             TryPatchHardQuestEventManager();
 
-            // Fallback dynamic discovery for remaining methods
             PatchQuestLifecycle("Quest", "StartQuest");
             PatchQuestLifecycle("Quest", "CloseQuest");
             PatchQuestLifecycle("Quest", "RefreshQuestCompletion");
@@ -44,6 +42,10 @@ namespace POIProtectionQuest.Integration
             PatchMethods("LootManager", new[] { "LootContainerOpened" }, protectionPrefix);
             PatchMethods("QuestEventManager", new[] { "OpenedContainer" }, protectionPrefix);
             PatchMethods("XUiC_LootWindowGroup", new[] { "OpenLooting" }, protectionPrefix);
+            PatchMethods("TEFeatureStorage", new[] { "OnLockRequestServer" }, protectionPrefix);
+
+            // Diagnostic patches - find the real container open method
+            PatchDiagnosticMethods(protectionPrefix);
 
             Log.Out("[PPQ] Installed " + _installedCount + " Harmony patches.");
             return _installedCount;
@@ -150,6 +152,43 @@ namespace POIProtectionQuest.Integration
             if (!found && _configuration.LogMissingHarmonyTargets)
                 Log.Out("[PPQ] Harmony method not found: " + typeName + "." + string.Join("/", methodNames));
         }
+
+        private void PatchDiagnosticMethods(MethodInfo prefix)
+        {
+            // Exclude high-frequency methods and property getters
+            string[] exclude = { "update", "particle", "tick", "render", "draw", "sync", "get_", "set_" };
+
+            string[] typeNames = { "GameManager", "TEFeatureStorage", "TileEntityComposite" };
+            string[] keywords = { "Lock", "Unlock", "Open", "Activate", "Loot" };
+
+            foreach (string typeName in typeNames)
+            {
+                Type? type = ReflectionAccess.FindLoadedType(typeName);
+                if (type == null) continue;
+
+                foreach (MethodInfo method in type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    string methodName = method.Name.ToLowerInvariant();
+
+                    // Skip high-frequency methods and property accessors
+                    if (exclude.Any(ex => methodName.Contains(ex))) continue;
+
+                    bool matches = keywords.Any(kw => methodName.Contains(kw.ToLowerInvariant()));
+                    if (!matches) continue;
+
+                    try
+                    {
+                        _harmony.Patch(method, prefix: new HarmonyMethod(prefix));
+                        _installedCount++;
+                        Log.Out($"[PPQ] Diagnostic patch: {typeName}.{method.Name}");
+                    }
+                    catch { }
+                }
+            }
+        }
+
+
+
     }
 
     /// <summary>Static Harmony entry points that delegate to the active PPQ runtime.</summary>
@@ -157,13 +196,20 @@ namespace POIProtectionQuest.Integration
     {
         public static bool ProtectionPrefix(object? __instance, object?[] __args, MethodBase __originalMethod)
         {
-            try { return PpqRuntime.ShouldAllow(__originalMethod, __instance, __args); }
+            try
+            {
+                bool allow = PpqRuntime.ShouldAllow(__originalMethod, __instance, __args);
+                if (!allow)
+                    Log.Out($"[PPQ] BLOCKED: {__originalMethod?.DeclaringType?.Name}.{__originalMethod?.Name}");
+                return allow;
+            }
             catch (Exception exception)
             {
                 Log.Out("[PPQ] Protection prefix failed open: " + exception);
                 return true;
             }
         }
+
 
         public static void QuestPoiLockPrefix(object?[] __args, MethodBase __originalMethod)
         {
@@ -232,4 +278,5 @@ namespace POIProtectionQuest.Integration
             catch (Exception exception) { Log.Out("[PPQ] Quest lifecycle hook failed: " + exception.Message); }
         }
     }
+
 }

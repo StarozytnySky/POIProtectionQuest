@@ -30,14 +30,21 @@ namespace POIProtectionQuest.Integration
             string methodName = originalMethod?.DeclaringType?.Name + "." + originalMethod?.Name;
             if (!IsRelevantMethod(methodName)) return true;
 
-            // Prefer typed extraction when possible
-            if (TryExtractTyped(originalMethod, args, instance, out int x, out int y, out int z, out int actorEntityId))
+            // Special case: TEFeatureStorage.OnLockRequestServer
+            if (originalMethod?.Name == "OnLockRequestServer" && originalMethod.DeclaringType?.Name == "TEFeatureStorage")
             {
-                return Evaluate(x, y, z, actorEntityId);
+                if (TryExtractOnLockRequest(instance, args, out int x, out int y, out int z, out int actorId))
+                    return Evaluate(x, y, z, actorId);
+            }
+
+            // Prefer typed extraction when possible
+            if (TryExtractTyped(originalMethod, args, instance, out int x2, out int y2, out int z2, out int actorEntityId))
+            {
+                return Evaluate(x2, y2, z2, actorEntityId);
             }
 
             // Fallback to reflection helpers
-            bool hasPosition = ReflectionAccess.TryFindPosition(originalMethod, args, instance, out x, out y, out z);
+            bool hasPosition = ReflectionAccess.TryFindPosition(originalMethod, args, instance, out x2, out y2, out z2);
             if (!hasPosition)
             {
                 LogUnresolved(originalMethod, false, false);
@@ -51,7 +58,45 @@ namespace POIProtectionQuest.Integration
                 return !_configuration.DenyUnresolvedPlayerRequests;
             }
 
-            return Evaluate(x, y, z, actorEntityId);
+            return Evaluate(x2, y2, z2, actorEntityId);
+        }
+
+        private bool TryExtractOnLockRequest(object? instance, object?[]? args, out int x, out int y, out int z, out int actorId)
+        {
+            x = y = z = actorId = 0;
+            if (instance == null || args == null) return false;
+
+            // Find entityId in arguments (typically first int)
+            foreach (object? arg in args)
+            {
+                if (arg is int id && id > 0)
+                {
+                    actorId = id;
+                    break;
+                }
+            }
+            if (actorId <= 0) return false;
+
+            // Get position from instance.ToWorldPos()
+            var toWorldPos = instance.GetType().GetMethod("ToWorldPos");
+            if (toWorldPos == null) return false;
+
+            object? pos = toWorldPos.Invoke(instance, null);
+            if (pos == null) return false;
+
+            var posType = pos.GetType();
+            var xProp = posType.GetProperty("x") ?? posType.GetField("x");
+            var yProp = posType.GetProperty("y") ?? posType.GetField("y");
+            var zProp = posType.GetProperty("z") ?? posType.GetField("z");
+
+            if (xProp != null && yProp != null && zProp != null)
+            {
+                x = Convert.ToInt32(xProp is PropertyInfo xp ? xp.GetValue(pos) : ((FieldInfo)xProp).GetValue(pos));
+                y = Convert.ToInt32(yProp is PropertyInfo yp ? yp.GetValue(pos) : ((FieldInfo)yProp).GetValue(pos));
+                z = Convert.ToInt32(zProp is PropertyInfo zp ? zp.GetValue(pos) : ((FieldInfo)zProp).GetValue(pos));
+                return true;
+            }
+            return false;
         }
 
         private bool TryExtractTyped(MethodBase? method, object?[]? args, object? instance,
@@ -128,7 +173,8 @@ namespace POIProtectionQuest.Integration
             if (methodName.IndexOf("LootContainerOpened", StringComparison.OrdinalIgnoreCase) >= 0
                 || methodName.IndexOf("DropContentOfLootContainerServer", StringComparison.OrdinalIgnoreCase) >= 0
                 || methodName.IndexOf("OpenedContainer", StringComparison.OrdinalIgnoreCase) >= 0
-                || methodName.IndexOf("OpenLooting", StringComparison.OrdinalIgnoreCase) >= 0)
+                || methodName.IndexOf("OpenLooting", StringComparison.OrdinalIgnoreCase) >= 0
+                || methodName.IndexOf("OnLockRequestServer", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _configuration.ProtectLootContainers;
             if (methodName.IndexOf("OnBlockActivated", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _configuration.ProtectBlockActivation;

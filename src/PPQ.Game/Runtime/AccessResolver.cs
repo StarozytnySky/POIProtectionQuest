@@ -15,6 +15,17 @@ namespace POIProtectionQuest.Runtime
 
         public bool IsAllowed(int actorEntityId, PoiLeaseSnapshot lease, object world)
         {
+            // Manual leases: owner keeps access only while they remain an admin.
+            if (lease.IsManual)
+            {
+                if (actorEntityId == lease.OwnerEntityId)
+                    return _configuration.AllowAdmins && IsAdmin(actorEntityId);
+                // Other admins always have access to manual locks.
+                if (_configuration.AllowAdmins && IsAdmin(actorEntityId)) return true;
+                return false;
+            }
+
+            // Quest leases: existing logic
             if (actorEntityId == lease.OwnerEntityId && _configuration.AllowOwner) return true;
             if (_configuration.AllowAdmins && IsAdmin(actorEntityId)) return true;
 
