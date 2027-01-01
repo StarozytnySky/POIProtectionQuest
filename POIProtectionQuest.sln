@@ -1,0 +1,30 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PPQ.Core", "src\PPQ.Core\PPQ.Core.csproj", "{F811F2D1-A3B7-4DBB-9D67-7A5A53F63B11}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PPQ.Game", "src\PPQ.Game\PPQ.Game.csproj", "{D872F4C8-03B1-4CF1-9F88-7F8D8E116A31}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PPQ.Core.SmokeTests", "tests\PPQ.Core.SmokeTests\PPQ.Core.SmokeTests.csproj", "{3CA36AC4-7B7B-4B6E-BBDE-761D9C7562DF}"
+EndProject
+Global
+    GlobalSection(SolutionConfigurationPlatforms) = preSolution
+        Debug|Any CPU = Debug|Any CPU
+        Release|Any CPU = Release|Any CPU
+    EndGlobalSection
+    GlobalSection(ProjectConfigurationPlatforms) = postSolution
+        {F811F2D1-A3B7-4DBB-9D67-7A5A53F63B11}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+        {F811F2D1-A3B7-4DBB-9D67-7A5A53F63B11}.Debug|Any CPU.Build.0 = Debug|Any CPU
+        {F811F2D1-A3B7-4DBB-9D67-7A5A53F63B11}.Release|Any CPU.ActiveCfg = Release|Any CPU
+        {F811F2D1-A3B7-4DBB-9D67-7A5A53F63B11}.Release|Any CPU.Build.0 = Release|Any CPU
+        {D872F4C8-03B1-4CF1-9F88-7F8D8E116A31}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+        {D872F4C8-03B1-4CF1-9F88-7F8D8E116A31}.Debug|Any CPU.Build.0 = Debug|Any CPU
+        {D872F4C8-03B1-4CF1-9F88-7F8D8E116A31}.Release|Any CPU.ActiveCfg = Release|Any CPU
+        {D872F4C8-03B1-4CF1-9F88-7F8D8E116A31}.Release|Any CPU.Build.0 = Release|Any CPU
+        {3CA36AC4-7B7B-4B6E-BBDE-761D9C7562DF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+        {3CA36AC4-7B7B-4B6E-BBDE-761D9C7562DF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+        {3CA36AC4-7B7B-4B6E-BBDE-761D9C7562DF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+        {3CA36AC4-7B7B-4B6E-BBDE-761D9C7562DF}.Release|Any CPU.Build.0 = Release|Any CPU
+    EndGlobalSection
+EndGlobal

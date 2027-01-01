@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <Name value="POIProtectionQuestHUD" />
+  <DisplayName value="PPQ HUD" />
+  <Description value="Optional XML-only client definitions for POI Protection Quest HUD notifications." />
+  <Author value="PPQ" />
+  <Version value="0.1.0.7" />
+  <Website value="" />
+</xml>

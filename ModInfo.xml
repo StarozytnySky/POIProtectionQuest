@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <Name value="POIProtectionQuest" />
+  <DisplayName value="POI Protection Quest" />
+  <Description value="Server-side quest POI leases with party/allied access, loot and block protection, player notifications, and admin commands." />
+  <Author value="PPQ" />
+  <Version value="0.1.0.7" />
+  <Website value="" />
+  <SkipWithAntiCheat value="true" />
+</xml>

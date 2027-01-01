@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PPQ>
+  <General Enabled="true" />
+  <Protection
+    ProtectBlockDamage="true"
+    ProtectLootContainers="true"
+    ProtectBlockActivation="true"
+    DenyUnresolvedPlayerRequests="false" />
+  <Access
+    AllowOwner="true"
+    AllowParty="true"
+    AllowAllies="true"
+    AllowAdmins="true"
+    AdminPermissionLevel="0" />
+  <ProtectionLease
+    Enabled="true"
+    DurationSeconds="10"
+    RefreshIntervalSeconds="2"
+    CompletionGraceSeconds="10"
+    CleanupIntervalSeconds="1" />
+  <Notifications
+    Enabled="true"
+    RefreshIntervalSeconds="2"
+    BuffDurationSeconds="10"
+    BuffRefreshRemainingSeconds="7"
+    UseBuffs="true"
+    UseChatFallback="true" />
+  <Administration ManualLockDurationSeconds="600" />
+  <Diagnostics
+    LogUnresolvedQuestPois="true"
+    LogMissingHarmonyTargets="true"
+    LogUnresolvedProtectionContext="true" />
+</PPQ>
