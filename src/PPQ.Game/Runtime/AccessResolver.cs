@@ -47,16 +47,37 @@ namespace POIProtectionQuest.Runtime
             try
             {
                 var users = GameManager.Instance?.adminTools?.Users;
-                if (users == null) return false;
+                if (users == null)
+                {
+                    Log.Out("[PPQ] IsAdminClient: adminTools.Users is null");
+                    return false;
+                }
 
-                var method = users.GetType().GetMethod("GetUserPermissionLevel",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
-                if (method == null) return false;
-                var value = method.Invoke(users, new[] { clientInfo });
+                // Specify exact parameter type to avoid ambiguous match
+                var method = users.GetType().GetMethod(
+                    "GetUserPermissionLevel",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+                    null,
+                    new[] { clientInfo.GetType() },
+                    null);
+
+                if (method == null)
+                {
+                    Log.Out("[PPQ] IsAdminClient: GetUserPermissionLevel(ClientInfo) method not found");
+                    return false;
+                }
+
+                object? value = method.Invoke(users, new[] { clientInfo });
                 return value is int level && level <= _configuration.AdminPermissionLevel;
             }
-            catch { return false; }
+            catch (Exception ex)
+            {
+                Log.Out("[PPQ] IsAdminClient exception: " + ex.Message);
+                return false;
+            }
         }
+
+
 
         public bool IsAdmin(int entityId) => IsAdminClient(FindClientInfo(entityId));
 

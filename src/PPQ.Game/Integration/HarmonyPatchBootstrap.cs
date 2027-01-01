@@ -8,31 +8,29 @@ using POIProtectionQuest.Runtime;
 
 namespace POIProtectionQuest.Integration
 {
-    /// <summary>Installs version-tolerant Harmony hooks without letting one missing method disable all other hooks.</summary>
+    /// <summary>Installs Harmony hooks. Prefers hard targets when types are available at compile time, falls back to dynamic discovery.</summary>
     internal sealed class HarmonyPatchBootstrap
     {
         private readonly Harmony _harmony;
         private readonly PpqConfiguration _configuration;
         private int _installedCount;
 
-        /// <summary>Initializes the Harmony patch bootstrap.</summary>
         public HarmonyPatchBootstrap(PpqConfiguration configuration)
         {
             _configuration = configuration;
             _harmony = new Harmony("pl.starozytny.poiprotectionquest");
         }
 
-        /// <summary>Installs quest lifecycle, block mutation, and loot interception methods found in the current game build.</summary>
         public int Install()
         {
-            PatchQuestEventManager("QuestLockPOI", true);
-            PatchQuestEventManager("QuestUnlockPOI", false);
+            // Hard targets first (QuestEventManager lifecycle)
+            TryPatchHardQuestEventManager();
+
+            // Fallback dynamic discovery for remaining methods
             PatchQuestLifecycle("Quest", "StartQuest");
             PatchQuestLifecycle("Quest", "CloseQuest");
             PatchQuestLifecycle("Quest", "RefreshQuestCompletion");
 
-            // Install all candidate hooks once. Runtime settings decide which operations are enforced,
-            // so /ppq reload can safely enable or disable a protection category without repatching.
             MethodInfo? protectionPrefix = typeof(HarmonyInterceptors).GetMethod(
                 nameof(HarmonyInterceptors.ProtectionPrefix),
                 BindingFlags.Public | BindingFlags.Static);
@@ -51,52 +49,53 @@ namespace POIProtectionQuest.Integration
             return _installedCount;
         }
 
-        /// <summary>Patches one QuestEventManager method that starts or ends the vanilla POI quest lock.</summary>
-        /// <param name="methodName">The exact game method name.</param>
-        /// <param name="isLockMethod">True for QuestLockPOI; false for QuestUnlockPOI.</param>
-        private void PatchQuestEventManager(string methodName, bool isLockMethod)
+        /// <summary>Attempts to patch QuestEventManager methods using known signatures when the type is available.</summary>
+        private void TryPatchHardQuestEventManager()
         {
-            Type? type = ReflectionAccess.FindLoadedType("QuestEventManager");
-            if (type == null)
+            try
             {
-                if (_configuration.LogMissingHarmonyTargets)
-                    Log.Out("[PPQ] Harmony target type not found: QuestEventManager");
-                return;
-            }
+                // Prefer direct type if the assembly reference is available at compile time
+                var type = Type.GetType("QuestEventManager, Assembly-CSharp") 
+                           ?? ReflectionAccess.FindLoadedType("QuestEventManager");
+                if (type == null) return;
 
-            string interceptorName = isLockMethod
+                // QuestLockPOI – typically (int entityID, Vector3i prefabPos) or similar
+                PatchNamedMethods(type, "QuestLockPOI", true);
+                PatchNamedMethods(type, "QuestUnlockPOI", false);
+            }
+            catch (Exception ex)
+            {
+                Log.Out("[PPQ] Hard QuestEventManager patch failed, falling back: " + ex.Message);
+            }
+        }
+
+        private void PatchNamedMethods(Type type, string methodName, bool isLock)
+        {
+            var methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                .Where(m => string.Equals(m.Name, methodName, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+            var interceptorName = isLock
                 ? nameof(HarmonyInterceptors.QuestPoiLockPrefix)
                 : nameof(HarmonyInterceptors.QuestPoiUnlockPostfix);
-            MethodInfo? interceptor = typeof(HarmonyInterceptors).GetMethod(
-                interceptorName, BindingFlags.Public | BindingFlags.Static);
-            if (interceptor == null)
-                throw new MissingMethodException(typeof(HarmonyInterceptors).FullName, interceptorName);
+            var interceptor = typeof(HarmonyInterceptors).GetMethod(interceptorName, BindingFlags.Public | BindingFlags.Static);
+            if (interceptor == null) return;
 
-            MethodInfo[] methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                .Where(candidate => string.Equals(candidate.Name, methodName, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-            if (methods.Length == 0)
-            {
-                if (_configuration.LogMissingHarmonyTargets)
-                    Log.Out("[PPQ] Harmony method not found: QuestEventManager." + methodName);
-                return;
-            }
-
-            foreach (MethodInfo method in methods)
+            foreach (var method in methods)
             {
                 try
                 {
-                    HarmonyMethod patch = new HarmonyMethod(interceptor);
-                    if (isLockMethod)
+                    var patch = new HarmonyMethod(interceptor);
+                    if (isLock)
                         _harmony.Patch(method, prefix: patch);
                     else
                         _harmony.Patch(method, postfix: patch);
                     _installedCount++;
-                    Log.Out("[PPQ] Patched QuestEventManager." + methodName + " for server quest POI lifecycle.");
+                    Log.Out("[PPQ] Patched QuestEventManager." + methodName);
                 }
-                catch (Exception exception)
+                catch (Exception ex)
                 {
-                    Log.Out("[PPQ] Could not patch QuestEventManager." + methodName + ": " + exception.Message);
+                    Log.Out("[PPQ] Could not patch QuestEventManager." + methodName + ": " + ex.Message);
                 }
             }
         }
@@ -156,7 +155,6 @@ namespace POIProtectionQuest.Integration
     /// <summary>Static Harmony entry points that delegate to the active PPQ runtime.</summary>
     internal static class HarmonyInterceptors
     {
-        /// <summary>Blocks unauthorized server-side interactions with protected POIs.</summary>
         public static bool ProtectionPrefix(object? __instance, object?[] __args, MethodBase __originalMethod)
         {
             try { return PpqRuntime.ShouldAllow(__originalMethod, __instance, __args); }
@@ -167,9 +165,6 @@ namespace POIProtectionQuest.Integration
             }
         }
 
-        /// <summary>Starts PPQ protection when the server begins locking a POI for a quest.</summary>
-        /// <param name="__args">The original QuestEventManager method arguments.</param>
-        /// <param name="__originalMethod">The original game method.</param>
         public static void QuestPoiLockPrefix(object?[] __args, MethodBase __originalMethod)
         {
             try
@@ -179,7 +174,6 @@ namespace POIProtectionQuest.Integration
                     Log.Out("[PPQ] QuestEventManager.QuestLockPOI did not expose the expected entityID/prefabPos arguments.");
                     return;
                 }
-
                 PpqRuntime.QuestPoiLocked(entityId, prefabPosition);
             }
             catch (Exception exception)
@@ -188,9 +182,6 @@ namespace POIProtectionQuest.Integration
             }
         }
 
-        /// <summary>Starts the post-quest grace period when the server unlocks a quest POI.</summary>
-        /// <param name="__args">The original QuestEventManager method arguments.</param>
-        /// <param name="__originalMethod">The original game method.</param>
         public static void QuestPoiUnlockPostfix(object?[] __args, MethodBase __originalMethod)
         {
             try
@@ -200,7 +191,6 @@ namespace POIProtectionQuest.Integration
                     Log.Out("[PPQ] QuestEventManager.QuestUnlockPOI did not expose the expected entityID/prefabPos arguments.");
                     return;
                 }
-
                 PpqRuntime.QuestPoiUnlocked(entityId, prefabPosition);
             }
             catch (Exception exception)
@@ -209,13 +199,6 @@ namespace POIProtectionQuest.Integration
             }
         }
 
-        /// <summary>Extracts the owner entity and POI position from a QuestEventManager call.</summary>
-        /// <param name="arguments">The original method arguments.</param>
-        /// <param name="originalMethod">The original game method and parameter names.</param>
-        /// <param name="isLockMethod">True when reading QuestLockPOI arguments.</param>
-        /// <param name="entityId">Receives the quest owner entity identifier.</param>
-        /// <param name="prefabPosition">Receives the target prefab position.</param>
-        /// <returns>True when both required arguments were found.</returns>
         private static bool TryReadQuestPoiArguments(object?[]? arguments, MethodBase originalMethod,
             bool isLockMethod, out int entityId, out object? prefabPosition)
         {
@@ -243,7 +226,6 @@ namespace POIProtectionQuest.Integration
             return prefabPosition != null;
         }
 
-        /// <summary>Starts the completion grace period after a quest lifecycle method returns.</summary>
         public static void QuestLifecyclePostfix(object? __instance, MethodBase __originalMethod)
         {
             try { PpqRuntime.EndQuest(__instance); }
