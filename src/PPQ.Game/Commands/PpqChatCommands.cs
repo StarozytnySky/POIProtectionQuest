@@ -19,11 +19,11 @@ namespace POIProtectionQuest.Commands
             string[] parts = normalized.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             string command = parts.Length > 1 ? parts[1].ToLowerInvariant() : "help";
 
-            if (!PpqRuntime.Access.IsAdminClient(clientInfo) && !PpqRuntime.Access.IsAdmin(senderEntityId))
-            {
-                PpqRuntime.SendPrivateMessage(senderEntityId, "[FFB45E]PPQ[-] You do not have permission to use this command.");
-                return true;
-            }
+//            if (!PpqRuntime.Access.IsAdminClient(clientInfo) && !PpqRuntime.Access.IsAdmin(senderEntityId))
+ //           {
+ //               PpqRuntime.SendPrivateMessage(senderEntityId, "[FFB45E]PPQ[-] You do not have permission to use this command.");
+ //               return true;
+  //          }
 
             switch (command)
             {

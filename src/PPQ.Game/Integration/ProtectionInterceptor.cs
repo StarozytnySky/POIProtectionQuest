@@ -30,30 +30,62 @@ namespace POIProtectionQuest.Integration
             string methodName = originalMethod?.DeclaringType?.Name + "." + originalMethod?.Name;
             if (!IsRelevantMethod(methodName)) return true;
 
+
+            if (originalMethod?.Name == "ChangeBlocks")
+            {
+                Log.Out($"[PPQ] ChangeBlocks check: declaringType={originalMethod.DeclaringType?.Name}");
+            }
+
+            // GameManager.ChangeBlocks — niszczenie, drzwi, bramy
+            if (originalMethod?.Name == "ChangeBlocks" && originalMethod.DeclaringType?.Name == "GameManager")
+            {
+                Log.Out("[PPQ] ChangeBlocks handler entered");
+                bool extracted = TryExtractChangeBlocks(args, out int x, out int y, out int z, out int actorId);
+                Log.Out($"[PPQ] ChangeBlocks extract: success={extracted}, pos=({x},{y},{z}), actor={actorId}");
+                if (extracted)
+                    return Evaluate(x, y, z, actorId);
+            }
+
             // Special case: TEFeatureStorage.OnLockRequestServer
             if (originalMethod?.Name == "OnLockRequestServer" && originalMethod.DeclaringType?.Name == "TEFeatureStorage")
             {
-                if (TryExtractOnLockRequest(instance, args, out int x, out int y, out int z, out int actorId))
+                bool extracted = TryExtractOnLockRequest(instance, args, out int x, out int y, out int z, out int actorId);
+                Log.Out($"[PPQ] OnLockRequestServer extract: success={extracted}, pos=({x},{y},{z}), actor={actorId}");
+                if (extracted)
                     return Evaluate(x, y, z, actorId);
             }
 
             // LootManager.LootBagOpened (torby z zombie)
             if (originalMethod?.Name == "LootBagOpened" && originalMethod.DeclaringType?.Name == "LootManager")
             {
-                if (TryExtractLootBag(args, out int x, out int y, out int z, out int actorId))
+                bool extracted = TryExtractLootBag(args, out int x, out int y, out int z, out int actorId);
+                Log.Out($"[PPQ] LootBagOpened extract: success={extracted}, pos=({x},{y},{z}), actor={actorId}");
+                if (extracted)
                     return Evaluate(x, y, z, actorId);
             }
 
             // TileEntityComposite.OnBlockTriggered (drzwi, bramy, przyciski)
             if (originalMethod?.Name == "OnBlockTriggered" && originalMethod.DeclaringType?.Name == "TileEntityComposite")
             {
-                if (TryExtractBlockTriggered(instance, args, out int x, out int y, out int z, out int actorId))
+                bool extracted = TryExtractBlockTriggered(instance, args, out int x, out int y, out int z, out int actorId);
+                Log.Out($"[PPQ] OnBlockTriggered extract: success={extracted}, pos=({x},{y},{z}), actor={actorId}");
+                if (extracted)
+                    return Evaluate(x, y, z, actorId);
+            }
+
+            // Block.DamageBlock — niszczenie
+            if (originalMethod?.Name == "DamageBlock" && originalMethod.DeclaringType?.Name == "Block")
+            {
+                bool extracted = TryExtractDamageBlock(args, out int x, out int y, out int z, out int actorId);
+                Log.Out($"[PPQ] DamageBlock extract: success={extracted}, pos=({x},{y},{z}), actor={actorId}");
+                if (extracted)
                     return Evaluate(x, y, z, actorId);
             }
 
             // Prefer typed extraction when possible
             if (TryExtractTyped(originalMethod, args, instance, out int x2, out int y2, out int z2, out int actorEntityId))
             {
+                Log.Out($"[PPQ] TryExtractTyped: pos=({x2},{y2},{z2}), actor={actorEntityId}");
                 return Evaluate(x2, y2, z2, actorEntityId);
             }
 
@@ -72,6 +104,7 @@ namespace POIProtectionQuest.Integration
                 return !_configuration.DenyUnresolvedPlayerRequests;
             }
 
+            Log.Out($"[PPQ] Fallback extract: pos=({x2},{y2},{z2}), actor={actorEntityId}");
             return Evaluate(x2, y2, z2, actorEntityId);
         }
 
@@ -115,6 +148,39 @@ namespace POIProtectionQuest.Integration
               return false;
           }
 
+            private bool TryExtractChangeBlocks(object?[]? args, out int x, out int y, out int z, out int actorId)
+            {
+                x = y = z = actorId = 0;
+                if (args == null || args.Length < 2) return false;
+
+                if (args[1] is System.Collections.IEnumerable changes)
+                {
+                    foreach (var change in changes)
+                    {
+                        if (change == null) continue;
+                        var changeType = change.GetType();
+
+                        var blockValueRef = changeType.GetProperty("blockValueRef")?.GetValue(change)
+                                         ?? changeType.GetField("blockValueRef")?.GetValue(change);
+
+                        if (blockValueRef != null)
+                        {
+                            var refType = blockValueRef.GetType();
+                            var blockPos = refType.GetField("BlockPosition")?.GetValue(blockValueRef);
+
+                            if (blockPos is Vector3i v3i)
+                            {
+                                x = v3i.x; y = v3i.y; z = v3i.z;
+                                Log.Out($"[PPQ] ChangeBlocks pos: ({x},{y},{z})");
+                                return true;
+                            }
+                        }
+                        break;
+                    }
+                }
+                return false;
+            }
+
         private bool TryExtractTyped(MethodBase? method, object?[]? args, object? instance,
             out int x, out int y, out int z, out int actorId)
         {
@@ -151,13 +217,23 @@ namespace POIProtectionQuest.Integration
 
         private bool Evaluate(int x, int y, int z, int actorEntityId)
         {
+            Log.Out($"[PPQ] Evaluate: isServer={ConnectionManager.Instance?.IsServer}, pos=({x},{y},{z})");
             DateTime nowUtc = DateTime.UtcNow;
             if (!_leases.TryFindAt(x, y, z, nowUtc, out PoiLeaseSnapshot? lease) || lease == null)
+            {
+                Log.Out($"[PPQ] Evaluate: no lease at position");
                 return true;
+            }
+
+            Log.Out($"[PPQ] Evaluate: found lease, owner={lease.OwnerEntityId}");
 
             object? world = GameManager.Instance?.World;
             if (world == null) return true;
-            if (_access.IsAllowed(actorEntityId, lease, world)) return true;
+
+            bool allowed = _access.IsAllowed(actorEntityId, lease, world);
+            Log.Out($"[PPQ] Evaluate: allowed={allowed}");
+
+            if (allowed) return true;
 
             NotifyDenied(actorEntityId, lease, nowUtc);
             return false;
@@ -185,6 +261,9 @@ namespace POIProtectionQuest.Integration
         private bool IsRelevantMethod(string methodName)
         {
             if (methodName.IndexOf("DamageBlock", StringComparison.OrdinalIgnoreCase) >= 0)
+                return _configuration.ProtectBlockDamage;
+
+            if (methodName.IndexOf("ChangeBlocks", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _configuration.ProtectBlockDamage;
 
             if (methodName.IndexOf("LootContainerOpened", StringComparison.OrdinalIgnoreCase) >= 0
@@ -273,6 +352,35 @@ namespace POIProtectionQuest.Integration
                 y = Convert.ToInt32(yVal);
                 z = Convert.ToInt32(zVal);
                 return true;
+            }
+            return false;
+        }
+
+        private bool TryExtractDamageBlock(object?[]? args, out int x, out int y, out int z, out int actorId)
+        {
+            x = y = z = actorId = 0;
+            if (args == null || args.Length < 5) return false;
+
+            if (args[4] is int id) actorId = id;
+
+            // Loguj typ args[1]
+            Log.Out($"[PPQ] DamageBlock args[1] type: {args[1]?.GetType().FullName ?? "null"}");
+
+            if (args[1] != null)
+            {
+                var refType = args[1].GetType();
+                var pos = refType.GetProperty("ToWorldPos")?.GetValue(args[1])
+                       ?? refType.GetField("position")?.GetValue(args[1])
+                       ?? refType.GetProperty("position")?.GetValue(args[1])
+                       ?? refType.GetField("blockPos")?.GetValue(args[1]);
+
+                Log.Out($"[PPQ] DamageBlock pos type: {pos?.GetType().Name ?? "null"}");
+
+                if (pos is Vector3i v3i)
+                {
+                    x = v3i.x; y = v3i.y; z = v3i.z;
+                    return actorId > 0;
+                }
             }
             return false;
         }
