@@ -1,19 +1,30 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configs>
   <append xpath="/buffs">
-    <buff name="ppq_access_granted" name_key="ppq_poi_access" icon="ui_game_symbol_hammer" icon_color="80,210,120"
-          tooltip_key="You may loot, damage and interact with this protected POI.">
+
+    <!-- ACCESS GRANTED -->
+    <buff name="ppq_access_granted"
+          name_key="[5EE6A8]Protected POI[-]"
+          description_key="[5EE6A8]Access granted.[-]\nYou, the quest owner, party members and recognized allies may [B8F5D0]loot, damage and interact[-] freely inside this POI.\n[FF8A80]Other players cannot.[-]"
+          tooltip_key="You may loot, damage and interact with this protected POI."
+          icon="ui_game_symbol_hammer" icon_color="80,210,120">
       <display_value_key value="Protected POI" />
       <display_value value="Protected POI" />
       <stack_type value="replace" />
       <duration value="10" />
     </buff>
-    <buff name="ppq_access_denied" name_key="ppq_poi_locked" icon="ui_game_symbol_skull" icon_color="255,90,90"
-          tooltip_key="This POI is reserved by another player. Looting, damage and interaction are blocked.">
+
+    <!-- ACCESS DENIED -->
+    <buff name="ppq_access_denied"
+          name_key="[FF8A80]POI Locked[-]"
+          description_key="[FF8A80]Access denied.[-]\nThis POI is reserved by another player’s active quest.\nOnly the quest owner, their party members and recognized allies may [B8F5D0]loot, damage or interact[-] here.\n[FF8A80]You do not have access.[-]"
+          tooltip_key="This POI is reserved. Only the owner, party and allies may interact."
+          icon="ui_game_symbol_skull" icon_color="255,90,90">
       <display_value_key value="POI Locked" />
       <display_value value="POI Locked" />
       <stack_type value="replace" />
       <duration value="10" />
     </buff>
+
   </append>
 </configs>
