@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using UnityEngine;
 using POIProtectionQuest.Configuration;
 using POIProtectionQuest.Core;
 using POIProtectionQuest.Runtime;
@@ -16,7 +17,6 @@ namespace POIProtectionQuest.Integration
         private readonly Dictionary<string, DateTime> _lastDeniedNotice = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly HashSet<string> _loggedUnresolved = new HashSet<string>(StringComparer.Ordinal);
 
-        /// <summary>Initializes the protection interceptor.</summary>
         public ProtectionInterceptor(PoiLeaseManager leases, AccessResolver access, PpqConfiguration configuration)
         {
             _leases = leases;
@@ -24,30 +24,75 @@ namespace POIProtectionQuest.Integration
             _configuration = configuration;
         }
 
-        /// <summary>Returns false only when a non-authorized player action targets a protected POI.</summary>
         public bool ShouldAllow(MethodBase? originalMethod, object? instance, object?[]? args)
         {
             if (!_configuration.Enabled || !IsServer()) return true;
             string methodName = originalMethod?.DeclaringType?.Name + "." + originalMethod?.Name;
             if (!IsRelevantMethod(methodName)) return true;
 
-            bool hasPosition = ReflectionAccess.TryFindPosition(originalMethod, args, instance, out int x, out int y, out int z);
+            // Prefer typed extraction when possible
+            if (TryExtractTyped(originalMethod, args, instance, out int x, out int y, out int z, out int actorEntityId))
+            {
+                return Evaluate(x, y, z, actorEntityId);
+            }
+
+            // Fallback to reflection helpers
+            bool hasPosition = ReflectionAccess.TryFindPosition(originalMethod, args, instance, out x, out y, out z);
             if (!hasPosition)
             {
                 LogUnresolved(originalMethod, false, false);
                 return true;
             }
 
-            DateTime nowUtc = DateTime.UtcNow;
-            if (!_leases.TryFindAt(x, y, z, nowUtc, out PoiLeaseSnapshot? lease) || lease == null)
-                return true;
-
-            bool hasActor = ReflectionAccess.TryFindEntityId(originalMethod, args, out int actorEntityId);
+            bool hasActor = ReflectionAccess.TryFindEntityId(originalMethod, args, out actorEntityId);
             if (!hasActor)
             {
                 LogUnresolved(originalMethod, true, false);
                 return !_configuration.DenyUnresolvedPlayerRequests;
             }
+
+            return Evaluate(x, y, z, actorEntityId);
+        }
+
+        private bool TryExtractTyped(MethodBase? method, object?[]? args, object? instance,
+            out int x, out int y, out int z, out int actorId)
+        {
+            x = y = z = actorId = 0;
+            if (args == null || method == null) return false;
+
+            var parameters = method.GetParameters();
+            for (int i = 0; i < parameters.Length && i < args.Length; i++)
+            {
+                var p = parameters[i];
+                var arg = args[i];
+                if (arg == null) continue;
+
+                if (p.ParameterType == typeof(Vector3i) && arg is Vector3i v3i)
+                {
+                    x = v3i.x; y = v3i.y; z = v3i.z;
+                }
+                else if (p.ParameterType == typeof(UnityEngine.Vector3) && arg is UnityEngine.Vector3 v3)
+                {
+                    x = (int)Math.Floor(v3.x); y = (int)Math.Floor(v3.y); z = (int)Math.Floor(v3.z);
+                }
+                else if (arg is EntityPlayer ep)
+                {
+                    actorId = ep.entityId;
+                }
+                else if (arg is EntityAlive ea)
+                {
+                    actorId = ea.entityId;
+                }
+            }
+
+            return actorId > 0 && (x != 0 || y != 0 || z != 0);
+        }
+
+        private bool Evaluate(int x, int y, int z, int actorEntityId)
+        {
+            DateTime nowUtc = DateTime.UtcNow;
+            if (!_leases.TryFindAt(x, y, z, nowUtc, out PoiLeaseSnapshot? lease) || lease == null)
+                return true;
 
             object? world = GameManager.Instance?.World;
             if (world == null) return true;
@@ -63,22 +108,17 @@ namespace POIProtectionQuest.Integration
             string key = (method?.DeclaringType?.FullName ?? "?") + "." + (method?.Name ?? "?");
             if (!_loggedUnresolved.Add(key)) return;
 
-            ParameterInfo[] parameters = method?.GetParameters() ?? Array.Empty<ParameterInfo>();
-            string signature = string.Join(", ", Array.ConvertAll(parameters, parameter => parameter.Name + ":" + parameter.ParameterType.Name));
-            Log.Out("[PPQ] Protection hook context unresolved for " + key + "(" + signature + "). "
-                + "PositionFound=" + hasPosition + ", ActorFound=" + hasActor + ". "
-                + "This call follows DenyUnresolvedPlayerRequests=" + _configuration.DenyUnresolvedPlayerRequests + ".");
+            var parameters = method?.GetParameters() ?? Array.Empty<ParameterInfo>();
+            string signature = string.Join(", ", Array.ConvertAll(parameters, p => p.Name + ":" + p.ParameterType.Name));
+            Log.Out($"[PPQ] Protection hook unresolved for {key}({signature}). Position={hasPosition}, Actor={hasActor}.");
         }
 
         private void NotifyDenied(int entityId, PoiLeaseSnapshot lease, DateTime nowUtc)
         {
             string key = entityId + "|" + lease.PoiKey;
-            if (_lastDeniedNotice.TryGetValue(key, out DateTime last)
-                && nowUtc - last < TimeSpan.FromSeconds(5)) return;
-
+            if (_lastDeniedNotice.TryGetValue(key, out DateTime last) && nowUtc - last < TimeSpan.FromSeconds(5)) return;
             _lastDeniedNotice[key] = nowUtc;
-            PpqRuntime.SendPrivateMessage(entityId,
-                "[FFB45E]POI Protection[-] This POI is reserved by another player's active quest.");
+            PpqRuntime.SendPrivateMessage(entityId, "[FFB45E]POI Protection[-] This POI is reserved by another player's active quest.");
         }
 
         private bool IsRelevantMethod(string methodName)
@@ -92,8 +132,7 @@ namespace POIProtectionQuest.Integration
                 return _configuration.ProtectLootContainers;
             if (methodName.IndexOf("OnBlockActivated", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _configuration.ProtectBlockActivation;
-            if (methodName.IndexOf("SetBlock", StringComparison.OrdinalIgnoreCase) >= 0
-                || methodName.IndexOf("SetBlocks", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (methodName.IndexOf("SetBlock", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _configuration.ProtectBlockDamage;
             return false;
         }

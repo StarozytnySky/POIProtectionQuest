@@ -1,14 +1,14 @@
 using System;
-using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
+using UnityEngine;
 using POIProtectionQuest.Core;
 
 namespace POIProtectionQuest.Integration
 {
-    /// <summary>Resolves quest POI position data to one concrete world prefab instance and stable bounds.</summary>
+    /// <summary>Resolves quest POI position data using public game API where available.</summary>
     internal static class PoiResolver
     {
-        /// <summary>Creates a stable POI identity from a prefab instance using public fields.</summary>
         public static bool TryDescribePrefab(object? prefabInstance, out string poiKey, out string poiName, out PoiBounds? bounds)
         {
             poiKey = string.Empty;
@@ -16,24 +16,23 @@ namespace POIProtectionQuest.Integration
             bounds = null;
             if (prefabInstance is not PrefabInstance prefab) return false;
 
-            // Direct public fields
-            var position = prefab.boundingBoxPosition;
+            var pos = prefab.boundingBoxPosition;
             var size = prefab.boundingBoxSize;
-            if (!TryBuildBounds(position, size, out bounds) || bounds == null)
-                return false;
+            if (!TryBuildBounds(pos, size, out bounds) || bounds == null) return false;
 
-            poiName = prefab.location?.Name ?? prefab.name ?? "Unknown POI";
-            poiKey = BuildPoiKey(bounds);
+            // location is a struct (PathAbstractions.AbstractedLocation) – access directly
+            string locationName = string.Empty;
+            try { locationName = prefab.location.Name ?? string.Empty; } catch { }
+            poiName = !string.IsNullOrWhiteSpace(locationName) ? locationName
+                      : (prefab.name ?? "Unknown POI");
+            poiKey = "poi|" + bounds.ToKey();
             return true;
         }
 
         public static bool IsQuestPoi(object? prefabInstance)
         {
             if (prefabInstance is not PrefabInstance prefab) return false;
-            var def = prefab.prefab;
-            if (def == null) return false;
-
-            return def.HasQuestTag() && def.DifficultyTier > 0;
+            return prefab.prefab != null && prefab.prefab.HasQuestTag() && prefab.prefab.DifficultyTier > 0;
         }
 
         public static bool TryResolveQuestPoiTarget(object questObj, object world, object playerObj,
@@ -46,35 +45,37 @@ namespace POIProtectionQuest.Integration
 
             if (questObj is not Quest quest) return false;
 
-            // Direct PositionData access when possible
-            if (!quest.PositionData.TryGetValue(Quest.PositionDataTypes.POIPosition, out var poiPosition)
+            if (!quest.PositionData.TryGetValue(Quest.PositionDataTypes.POIPosition, out var poiPos)
                 || !quest.PositionData.TryGetValue(Quest.PositionDataTypes.POISize, out var poiSize)
-                || !TryBuildBounds(poiPosition, poiSize, out bounds)
-                || bounds == null)
-            {
+                || !TryBuildBounds(poiPos, poiSize, out bounds) || bounds == null)
                 return false;
-            }
 
-            Vector3iLookup lookup = CreateLookup(bounds);
-            prefabInstance = TryLookupPrefab(world, lookup.MinX, lookup.MinY, lookup.MinZ)
-                             ?? TryLookupPrefab(world, lookup.CenterX, lookup.CenterY, lookup.CenterZ);
+            int cx = (bounds.MinX + bounds.MaxX) / 2;
+            int cz = (bounds.MinZ + bounds.MaxZ) / 2;
+
+            var decorator = GameManager.Instance?.GetDynamicPrefabDecorator();
+            prefabInstance = decorator?.GetPrefabFromWorldPos(bounds.MinX, bounds.MinZ)
+                             ?? decorator?.GetPrefabFromWorldPos(cx, cz);
 
             if (prefabInstance == null && playerObj is EntityPlayer player)
             {
                 var current = player.prefab as PrefabInstance;
-                if (current != null && TryDescribePrefab(current, out _, out _, out var currentBounds)
-                    && currentBounds != null
-                    && (currentBounds.Contains(lookup.CenterX, lookup.CenterY, lookup.CenterZ)
-                        || currentBounds.Contains(lookup.MinX, lookup.MinY, lookup.MinZ)))
-                {
+                if (current != null && TryDescribePrefab(current, out _, out _, out var cb)
+                    && cb != null && (cb.Contains(cx, (bounds.MinY + bounds.MaxY) / 2, cz) || cb.Contains(bounds.MinX, bounds.MinY, bounds.MinZ)))
                     prefabInstance = current;
-                }
             }
 
-            poiName = prefabInstance is PrefabInstance pi
-                ? (pi.location?.Name ?? pi.name ?? "Unknown POI")
-                : ReadQuestPoiName(quest, bounds);
-            poiKey = BuildPoiKey(bounds);
+            if (prefabInstance is PrefabInstance pi)
+            {
+                string locName = string.Empty;
+                try { locName = pi.location.Name ?? string.Empty; } catch { }
+                poiName = !string.IsNullOrWhiteSpace(locName) ? locName : (pi.name ?? "Unknown POI");
+            }
+            else
+            {
+                poiName = quest.QuestClass?.Name + " POI" ?? "Quest POI";
+            }
+            poiKey = "poi|" + bounds.ToKey();
             return true;
         }
 
@@ -86,57 +87,41 @@ namespace POIProtectionQuest.Integration
             bounds = null;
             prefabInstance = null;
 
-            if (!TryReadVector(position, out float x, out float y, out float z))
-                return false;
+            if (!TryReadVector(position, out float x, out _, out float z)) return false;
 
-            int blockX = (int)Math.Floor(x);
-            int blockZ = (int)Math.Floor(z);
+            int bx = (int)Math.Floor(x);
+            int bz = (int)Math.Floor(z);
 
-            // Direct API
             var decorator = GameManager.Instance?.GetDynamicPrefabDecorator();
-            if (decorator != null)
-            {
-                prefabInstance = decorator.GetPrefabFromWorldPos(blockX, blockZ);
-            }
-
-            if (prefabInstance == null && world != null)
-                prefabInstance = TryLookupPrefab(world, blockX, (int)Math.Floor(y), blockZ);
+            prefabInstance = decorator?.GetPrefabFromWorldPos(bx, bz);
 
             if (!TryDescribePrefab(prefabInstance, out poiKey, out poiName, out bounds) || bounds == null)
             {
                 prefabInstance = null;
                 return false;
             }
-
             return true;
         }
 
         public static bool HasActiveQuesters(object? prefabInstance)
         {
             if (prefabInstance is not PrefabInstance prefab) return false;
-            var lockInstance = prefab.lockInstance;
-            if (lockInstance == null) return false;
-            return lockInstance.IsLocked || (lockInstance.LockedByEntities?.Count ?? 0) > 0;
+            var li = prefab.lockInstance;
+            return li != null && (li.IsLocked || (li.LockedByEntities?.Count ?? 0) > 0);
         }
-
-        // Helpers (simplified; keep original fallbacks if needed)
 
         private static bool TryBuildBounds(object? position, object? size, out PoiBounds? bounds)
         {
             bounds = null;
             if (!TryReadVector(position, out float minX, out float minY, out float minZ)
-                || !TryReadVector(size, out float sizeX, out float sizeY, out float sizeZ))
+                || !TryReadVector(size, out float sx, out float sy, out float sz))
                 return false;
 
-            int x1 = (int)Math.Floor(minX);
-            int y1 = (int)Math.Floor(minY);
-            int z1 = (int)Math.Floor(minZ);
-            int width = (int)Math.Ceiling(sizeX);
-            int height = (int)Math.Ceiling(sizeY);
-            int depth = (int)Math.Ceiling(sizeZ);
-            if (width <= 0 || height <= 0 || depth <= 0) return false;
+            int x1 = (int)Math.Floor(minX), y1 = (int)Math.Floor(minY), z1 = (int)Math.Floor(minZ);
+            int w = (int)Math.Ceiling(sx), h = (int)Math.Ceiling(sy), d = (int)Math.Ceiling(sz);
+            if (w <= 0 || h <= 0 || d <= 0) return false;
 
-            bounds = new PoiBounds(x1, y1, z1, x1 + width - 1, y1 + height - 1, z1 + depth - 1);
+            bounds = new PoiBounds(x1, y1, z1, x1 + w - 1, y1 + h - 1, z1 + d - 1);
             return true;
         }
 
@@ -144,42 +129,9 @@ namespace POIProtectionQuest.Integration
         {
             x = y = z = 0;
             if (value == null) return false;
-
-            // Prefer typed Vector3 / Vector3i
-            if (value is Vector3 v3) { x = v3.x; y = v3.y; z = v3.z; return true; }
+            if (value is UnityEngine.Vector3 v3) { x = v3.x; y = v3.y; z = v3.z; return true; }
             if (value is Vector3i v3i) { x = v3i.x; y = v3i.y; z = v3i.z; return true; }
-
-            // Fallback to reflection only if needed
             return ReflectionAccess.TryReadVector(value, out x, out y, out z);
-        }
-
-        private static string BuildPoiKey(PoiBounds bounds) => "poi|" + bounds.ToKey();
-
-        private static string ReadQuestPoiName(Quest quest, PoiBounds bounds)
-        {
-            return quest.QuestClass?.Name + " POI" ?? "Quest POI";
-        }
-
-        private static Vector3iLookup CreateLookup(PoiBounds bounds) =>
-            new Vector3iLookup(bounds.MinX, bounds.MinY, bounds.MinZ,
-                               (bounds.MinX + bounds.MaxX) / 2,
-                               (bounds.MinY + bounds.MaxY) / 2,
-                               (bounds.MinZ + bounds.MaxZ) / 2);
-
-        private static object? TryLookupPrefab(object world, int x, int y, int z)
-        {
-            // Existing lookup logic can stay or be simplified
-            return null;
-        }
-
-        private readonly struct Vector3iLookup
-        {
-            public readonly int MinX, MinY, MinZ, CenterX, CenterY, CenterZ;
-            public Vector3iLookup(int minX, int minY, int minZ, int centerX, int centerY, int centerZ)
-            {
-                MinX = minX; MinY = minY; MinZ = minZ;
-                CenterX = centerX; CenterY = centerY; CenterZ = centerZ;
-            }
         }
     }
 }

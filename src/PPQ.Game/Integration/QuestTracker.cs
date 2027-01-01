@@ -28,13 +28,13 @@ namespace POIProtectionQuest.Integration
             HashSet<string> activeSources = new HashSet<string>(StringComparer.Ordinal);
 
             // Direct API: World.Players
-            var players = (world as World)?.Players;
-            var onlinePlayerList = players?.dict?.Values?.OfType<EntityPlayer>().ToList()
+            var playersDict = (world as World)?.Players?.dict;
+            var onlinePlayerList = playersDict?.Values.OfType<EntityPlayer>().ToList()
                                    ?? new List<EntityPlayer>();
 
-            HashSet<int> onlineEntityIds = new HashSet<int>(onlinePlayerList.Select(p => p.entityId));
+            var onlineEntityIds = new HashSet<int>(onlinePlayerList.Select(p => p.entityId));
 
-            foreach (QuestPoiSource source in _vanillaQuestSources.Values.ToArray())
+            foreach (var source in _vanillaQuestSources.Values.ToArray())
             {
                 if (!onlineEntityIds.Contains(source.OwnerEntityId))
                 {
@@ -51,66 +51,47 @@ namespace POIProtectionQuest.Integration
                 }
             }
 
-            int onlinePlayers = onlinePlayerList.Count;
             int journalsFound = 0;
             int questEntries = 0;
             int activeQuestSources = 0;
             int resolvedPoiTargets = 0;
 
-            foreach (EntityPlayer player in onlinePlayerList)
+            foreach (var player in onlinePlayerList)
             {
                 int ownerEntityId = player.entityId;
 
-                // Direct API: EntityPlayer.QuestJournal
+                // Direct API
                 var journal = player.QuestJournal;
                 if (journal == null) continue;
                 journalsFound++;
 
-                // Direct API: QuestJournal.quests
                 var quests = journal.quests ?? new List<Quest>();
                 if (journal.ActiveQuest != null && !quests.Contains(journal.ActiveQuest))
                     quests = quests.Concat(new[] { journal.ActiveQuest }).ToList();
 
                 questEntries += quests.Count;
-                foreach (Quest quest in quests)
+                foreach (var quest in quests)
                 {
                     if (!IsLeaseActiveQuest(quest)) continue;
 
-                    string questId = GetQuestId(quest);
+                    string questId = quest.ID ?? "unknown";
                     string ownerId = ownerEntityId.ToString();
                     int questInstanceId = RuntimeHelpers.GetHashCode(quest);
                     string sourceId = ownerId + ":" + questId + ":" + questInstanceId;
                     activeQuestSources++;
 
-                    string poiKey;
-                    string poiName;
-                    PoiBounds? bounds;
-                    object? prefab;
-                    bool poiResolved = PoiResolver.TryResolveQuestPoiTarget(quest, world, player,
-                        out poiKey, out poiName, out bounds, out prefab);
-
-                    if (!poiResolved || bounds == null)
+                    if (!PoiResolver.TryResolveQuestPoiTarget(quest, world, player,
+                        out string poiKey, out string poiName, out var bounds, out var prefab)
+                        || bounds == null)
                     {
-                        object? fallbackPrefab = PoiResolver.ResolveQuestPrefab(quest, world, player, out _, out _, out _);
-                        if (fallbackPrefab != null && PoiResolver.IsQuestPoi(fallbackPrefab)
-                            && PoiResolver.TryDescribePrefab(fallbackPrefab, out poiKey, out poiName, out bounds)
-                            && bounds != null)
-                        {
-                            prefab = fallbackPrefab;
-                            poiResolved = true;
-                        }
-                    }
-
-                    if (!poiResolved || bounds == null)
-                    {
-                        if (_vanillaQuestSources.Values.Any(source => source.OwnerEntityId == ownerEntityId))
+                        if (_vanillaQuestSources.Values.Any(s => s.OwnerEntityId == ownerEntityId))
                             continue;
 
                         activeSources.Add(sourceId);
                         _sourceByQuestInstance[questInstanceId] = sourceId;
                         _leases.KeepAliveExistingSource(sourceId, nowUtc,
                             TimeSpan.FromSeconds(_configuration.DurationSeconds));
-                        LogUnresolved(sourceId, quest, journal, prefab);
+                        LogUnresolved(sourceId, quest);
                         continue;
                     }
 
@@ -127,13 +108,11 @@ namespace POIProtectionQuest.Integration
                     if (!_leases.RefreshQuestSource(sourceId, poiKey, poiName, ownerId, ownerEntityId,
                         bounds, nowUtc, TimeSpan.FromSeconds(_configuration.DurationSeconds)))
                     {
-                        LogWarning("Quest source " + sourceId + " could not reserve POI " + poiName
-                            + " because it is already leased by another owner.");
+                        LogWarning("Quest source " + sourceId + " could not reserve POI " + poiName);
                     }
                     else if (_configuration.LogUnresolvedQuestPois && _loggedUnresolved.Remove(sourceId))
                     {
-                        Log.Out("[PPQ] Quest POI resolved: owner=" + ownerEntityId + ", quest=" + questId
-                            + ", poi=" + poiName + ", bounds=" + bounds.ToKey() + ".");
+                        Log.Out($"[PPQ] Quest POI resolved: owner={ownerEntityId}, quest={questId}, poi={poiName}");
                     }
                 }
             }
@@ -141,55 +120,39 @@ namespace POIProtectionQuest.Integration
             _leases.ReconcileSources(activeSources, nowUtc,
                 TimeSpan.FromSeconds(_configuration.CompletionGraceSeconds));
 
-            foreach (int staleInstance in _sourceByQuestInstance
-                .Where(entry => !activeSources.Contains(entry.Value))
-                .Select(entry => entry.Key)
-                .ToArray())
-            {
-                _sourceByQuestInstance.Remove(staleInstance);
-            }
+            foreach (var key in _sourceByQuestInstance.Where(e => !activeSources.Contains(e.Value)).Select(e => e.Key).ToArray())
+                _sourceByQuestInstance.Remove(key);
 
             if (nowUtc >= _nextDiagnosticsUtc)
             {
                 _nextDiagnosticsUtc = nowUtc.AddSeconds(30);
-                Log.Out("[PPQ] Quest scan: onlinePlayers=" + onlinePlayers
-                    + ", journals=" + journalsFound
-                    + ", questEntries=" + questEntries
-                    + ", inProgressQuests=" + activeQuestSources
-                    + ", resolvedPoiTargets=" + resolvedPoiTargets
-                    + ", activePOIs=" + _leases.GetSnapshots(nowUtc).Count + ".");
+                Log.Out($"[PPQ] Quest scan: players={onlinePlayerList.Count}, journals={journalsFound}, quests={questEntries}, active={activeQuestSources}, resolved={resolvedPoiTargets}, pois={_leases.GetSnapshots(nowUtc).Count}");
             }
         }
-
-        // Remaining methods (StartVanillaQuestPoi, EndVanillaQuestPoi, helpers) stay largely the same
-        // as they already route through PoiResolver which is being updated.
 
         public bool StartVanillaQuestPoi(int ownerEntityId, object? prefabPosition, object world, DateTime nowUtc)
         {
             if (ownerEntityId <= 0 || !PoiResolver.TryDescribePoiAtWorldPosition(world, prefabPosition,
-                out string poiKey, out string poiName, out PoiBounds? bounds, out object? prefabInstance) || bounds == null)
+                out string poiKey, out string poiName, out var bounds, out var prefabInstance) || bounds == null)
             {
-                LogWarning("QuestEventManager.QuestLockPOI could not resolve a prefab at the supplied position for owner " + ownerEntityId + ".");
+                LogWarning($"QuestEventManager.QuestLockPOI could not resolve prefab for owner {ownerEntityId}.");
                 return false;
             }
 
-            string ownerId = ownerEntityId.ToString();
             string sourceId = BuildVanillaSourceId(ownerEntityId, poiKey);
-            QuestPoiSource source = new QuestPoiSource(sourceId, poiKey, poiName, ownerId, ownerEntityId, bounds, prefabInstance);
+            var source = new QuestPoiSource(sourceId, poiKey, poiName, ownerEntityId.ToString(), ownerEntityId, bounds, prefabInstance);
             _vanillaQuestSources[sourceId] = source;
 
             bool created = _leases.RefreshQuestSource(source.SourceId, source.PoiKey, source.PoiName,
                 source.OwnerId, source.OwnerEntityId, source.Bounds, nowUtc,
                 TimeSpan.FromSeconds(_configuration.DurationSeconds));
+
             if (created)
-            {
-                Log.Out("[PPQ] Quest POI lease started from QuestEventManager: owner=" + ownerEntityId
-                    + ", poi=" + poiName + ", bounds=" + bounds.ToKey() + ".");
-            }
+                Log.Out($"[PPQ] Quest POI lease started: owner={ownerEntityId}, poi={poiName}");
             else
             {
                 _vanillaQuestSources.Remove(sourceId);
-                LogWarning("Quest POI " + poiName + " is already leased by a different owner or manual lock.");
+                LogWarning($"Quest POI {poiName} already leased.");
             }
 
             return created;
@@ -197,42 +160,95 @@ namespace POIProtectionQuest.Integration
 
         public bool EndVanillaQuestPoi(int ownerEntityId, object? prefabPosition, object world, DateTime nowUtc)
         {
-            // Delegate to existing logic via PoiResolver (updated separately)
-            return EndVanillaQuestPoiInternal(ownerEntityId, prefabPosition, world, nowUtc);
+            if (!PoiResolver.TryDescribePoiAtWorldPosition(world, prefabPosition, out string poiKey, out _, out _, out _))
+            {
+                if (!ReflectionAccess.TryReadVector(prefabPosition, out float x, out float y, out float z))
+                {
+                    LogWarning($"QuestUnlockPOI could not read position for owner {ownerEntityId}.");
+                    return false;
+                }
+
+                int bx = (int)Math.Floor(x), by = (int)Math.Floor(y), bz = (int)Math.Floor(z);
+                var matching = _vanillaQuestSources.Values.Where(s => s.Bounds.Contains(bx, by, bz)).ToArray();
+                bool ended = false;
+                foreach (var s in matching)
+                {
+                    _vanillaQuestSources.Remove(s.SourceId);
+                    ended |= _leases.EndQuestSource(s.SourceId, nowUtc, TimeSpan.FromSeconds(_configuration.CompletionGraceSeconds));
+                }
+                if (ended) Log.Out($"[PPQ] Quest POI grace started via bounds match: owner={ownerEntityId}");
+                return ended;
+            }
+
+            string sourceId = BuildVanillaSourceId(ownerEntityId, poiKey);
+            if (_vanillaQuestSources.Remove(sourceId))
+            {
+                bool ended = _leases.EndQuestSource(sourceId, nowUtc, TimeSpan.FromSeconds(_configuration.CompletionGraceSeconds));
+                if (ended) Log.Out($"[PPQ] Quest POI grace started: owner={ownerEntityId}, poi={poiKey}");
+                return ended;
+            }
+            return false;
         }
 
-        // ... (keep the rest of the private helpers from original, or they can stay as-is
-        //      since the heavy reflection is in the Scan path above)
-
-        private static string BuildVanillaSourceId(int ownerEntityId, string poiKey) =>
-            "vanilla:" + ownerEntityId + ":" + poiKey;
-
-        private static bool IsLeaseActiveQuest(Quest quest)
+        public void EndQuestInstance(object? quest, DateTime nowUtc)
         {
-            // Prefer direct CurrentState when available
-            return quest.CurrentState == Quest.QuestState.InProgress;
+            if (quest is not Quest q || IsLeaseActiveQuest(q)) return;
+            int id = RuntimeHelpers.GetHashCode(q);
+            if (_sourceByQuestInstance.TryGetValue(id, out string? sourceId))
+            {
+                _leases.EndQuestSource(sourceId, nowUtc, TimeSpan.FromSeconds(_configuration.CompletionGraceSeconds));
+                _sourceByQuestInstance.Remove(id);
+            }
         }
 
-        private static string GetQuestId(Quest quest) => quest.ID ?? "unknown";
-
-        private void ReleaseDisconnectedPlayer(int entityId)
+        public int ReleaseDisconnectedPlayer(int entityId)
         {
-            var toRemove = _vanillaQuestSources.Where(kv => kv.Value.OwnerEntityId == entityId).Select(kv => kv.Key).ToArray();
-            foreach (var key in toRemove) _vanillaQuestSources.Remove(key);
+            int count = 0;
+            foreach (var key in _vanillaQuestSources.Where(kv => kv.Value.OwnerEntityId == entityId).Select(kv => kv.Key).ToArray())
+            {
+                _vanillaQuestSources.Remove(key);
+                count++;
+            }
+            foreach (var key in _sourceByQuestInstance.Where(kv => kv.Value.StartsWith(entityId + ":")).Select(kv => kv.Key).ToArray())
+                _sourceByQuestInstance.Remove(key);
+            return count;
         }
 
-        private void LogUnresolved(string sourceId, Quest quest, QuestJournal journal, object? prefab)
+        public void Clear()
+        {
+            _sourceByQuestInstance.Clear();
+            _vanillaQuestSources.Clear();
+            _loggedUnresolved.Clear();
+            _nextDiagnosticsUtc = DateTime.MinValue;
+        }
+
+        private static string BuildVanillaSourceId(int ownerEntityId, string poiKey) => $"vanilla:{ownerEntityId}:{poiKey}";
+
+        private static bool IsLeaseActiveQuest(Quest quest) => quest.CurrentState == Quest.QuestState.InProgress;
+
+        private void LogUnresolved(string sourceId, Quest quest)
         {
             if (!_configuration.LogUnresolvedQuestPois || !_loggedUnresolved.Add(sourceId)) return;
-            Log.Out("[PPQ] Unresolved quest POI: source=" + sourceId + ", quest=" + (quest?.ID ?? "?"));
+            Log.Out($"[PPQ] Unresolved quest POI: {sourceId} ({quest.ID})");
         }
 
         private void LogWarning(string message) => Log.Warning("[PPQ] " + message);
 
-        private bool EndVanillaQuestPoiInternal(int ownerEntityId, object? prefabPosition, object world, DateTime nowUtc)
+        private sealed class QuestPoiSource
         {
-            // Simplified placeholder – original logic remains compatible
-            return false;
+            public QuestPoiSource(string sourceId, string poiKey, string poiName, string ownerId,
+                int ownerEntityId, PoiBounds bounds, object? prefabInstance)
+            {
+                SourceId = sourceId; PoiKey = poiKey; PoiName = poiName;
+                OwnerId = ownerId; OwnerEntityId = ownerEntityId; Bounds = bounds; PrefabInstance = prefabInstance;
+            }
+            public string SourceId { get; }
+            public string PoiKey { get; }
+            public string PoiName { get; }
+            public string OwnerId { get; }
+            public int OwnerEntityId { get; }
+            public PoiBounds Bounds { get; }
+            public object? PrefabInstance { get; }
         }
     }
 }
