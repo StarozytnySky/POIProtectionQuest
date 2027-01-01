@@ -37,6 +37,20 @@ namespace POIProtectionQuest.Integration
                     return Evaluate(x, y, z, actorId);
             }
 
+            // LootManager.LootBagOpened (torby z zombie)
+            if (originalMethod?.Name == "LootBagOpened" && originalMethod.DeclaringType?.Name == "LootManager")
+            {
+                if (TryExtractLootBag(args, out int x, out int y, out int z, out int actorId))
+                    return Evaluate(x, y, z, actorId);
+            }
+
+            // TileEntityComposite.OnBlockTriggered (drzwi, bramy, przyciski)
+            if (originalMethod?.Name == "OnBlockTriggered" && originalMethod.DeclaringType?.Name == "TileEntityComposite")
+            {
+                if (TryExtractBlockTriggered(instance, args, out int x, out int y, out int z, out int actorId))
+                    return Evaluate(x, y, z, actorId);
+            }
+
             // Prefer typed extraction when possible
             if (TryExtractTyped(originalMethod, args, instance, out int x2, out int y2, out int z2, out int actorEntityId))
             {
@@ -172,16 +186,22 @@ namespace POIProtectionQuest.Integration
         {
             if (methodName.IndexOf("DamageBlock", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _configuration.ProtectBlockDamage;
+
             if (methodName.IndexOf("LootContainerOpened", StringComparison.OrdinalIgnoreCase) >= 0
+                || methodName.IndexOf("LootBagOpened", StringComparison.OrdinalIgnoreCase) >= 0
                 || methodName.IndexOf("DropContentOfLootContainerServer", StringComparison.OrdinalIgnoreCase) >= 0
                 || methodName.IndexOf("OpenedContainer", StringComparison.OrdinalIgnoreCase) >= 0
                 || methodName.IndexOf("OpenLooting", StringComparison.OrdinalIgnoreCase) >= 0
                 || methodName.IndexOf("OnLockRequestServer", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _configuration.ProtectLootContainers;
-            if (methodName.IndexOf("OnBlockActivated", StringComparison.OrdinalIgnoreCase) >= 0)
+
+            if (methodName.IndexOf("OnBlockActivated", StringComparison.OrdinalIgnoreCase) >= 0
+                || methodName.IndexOf("OnBlockTriggered", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _configuration.ProtectBlockActivation;
+
             if (methodName.IndexOf("SetBlock", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _configuration.ProtectBlockDamage;
+
             return false;
         }
 
@@ -189,6 +209,72 @@ namespace POIProtectionQuest.Integration
         {
             try { return ConnectionManager.Instance != null && ConnectionManager.Instance.IsServer; }
             catch { return false; }
+        }
+
+        private bool TryExtractLootBag(object?[]? args, out int x, out int y, out int z, out int actorId)
+        {
+            x = y = z = actorId = 0;
+            if (args == null) return false;
+
+            // Szukaj entityId i pozycji w argumentach
+            foreach (object? arg in args)
+            {
+                if (arg is int id && id > 0 && actorId == 0)
+                    actorId = id;
+                else if (arg is Vector3i v3i)
+                {
+                    x = v3i.x; y = v3i.y; z = v3i.z;
+                }
+                else if (arg is UnityEngine.Vector3 v3)
+                {
+                    x = (int)Math.Floor(v3.x); y = (int)Math.Floor(v3.y); z = (int)Math.Floor(v3.z);
+                }
+            }
+
+            return actorId > 0 && (x != 0 || y != 0 || z != 0);
+        }
+
+        private bool TryExtractBlockTriggered(object? instance, object?[]? args, out int x, out int y, out int z, out int actorId)
+        {
+            x = y = z = actorId = 0;
+            if (instance == null || args == null) return false;
+
+            // Szukaj entityId w argumentach
+            foreach (object? arg in args)
+            {
+                if (arg is int id && id > 0)
+                {
+                    actorId = id;
+                    break;
+                }
+                else if (arg is EntityPlayer ep)
+                {
+                    actorId = ep.entityId;
+                    break;
+                }
+            }
+            if (actorId <= 0) return false;
+
+            // Pozycja z instance.ToWorldPos()
+            var toWorldPos = instance.GetType().GetMethod("ToWorldPos");
+            if (toWorldPos == null) return false;
+
+            object? pos = toWorldPos.Invoke(instance, null);
+            if (pos == null) return false;
+
+            var posType = pos.GetType();
+            object? xVal = posType.GetProperty("x")?.GetValue(pos) ?? posType.GetField("x")?.GetValue(pos);
+            object? yVal = posType.GetProperty("y")?.GetValue(pos) ?? posType.GetField("y")?.GetValue(pos);
+            object? zVal = posType.GetProperty("z")?.GetValue(pos) ?? posType.GetField("z")?.GetValue(pos);
+
+            if (xVal != null && yVal != null && zVal != null)
+            {
+                x = Convert.ToInt32(xVal);
+                y = Convert.ToInt32(yVal);
+                z = Convert.ToInt32(zVal);
+                return true;
+            }
+            return false;
         }
     }
 }

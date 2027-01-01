@@ -23,6 +23,31 @@ namespace POIProtectionQuest.Integration
 
         public int Install()
         {
+
+        string[] methodNames = { "OnBlockDamaged", "OnBlockActivated", "OnBlockTriggered", "LootBagOpened", "DamageBlock" };
+
+            var assemblies = AppDomain.CurrentDomain.GetAssemblies();
+            foreach (var asm in assemblies)
+            {
+                if (!asm.FullName.Contains("Assembly-CSharp")) continue;
+
+                foreach (var type in asm.GetTypes())
+                {
+                    foreach (var methodName in methodNames)
+                    {
+                        var methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                                          .Where(m => m.Name == methodName)
+                                          .ToArray();
+
+                        foreach (var m in methods)
+                        {
+                            var parms = string.Join(", ", m.GetParameters().Select(p => p.ParameterType.Name + " " + p.Name));
+                            Log.Out($"[PPQ] FOUND: {type.Name}.{methodName}({parms})");
+                        }
+                    }
+                }
+            }
+
             TryPatchHardQuestEventManager();
 
             PatchQuestLifecycle("Quest", "StartQuest");
@@ -38,14 +63,17 @@ namespace POIProtectionQuest.Integration
             PatchDiagnosticTargeted(protectionPrefix);
             PatchBroadDiagnostic(protectionPrefix);
 
-            PatchMethods("Block", new[] { "DamageBlock", "OnBlockDamaged", "OnBlockActivated" }, protectionPrefix);
-            PatchMethods("World", new[] { "SetBlock", "SetBlocksRPC" }, protectionPrefix);
-            PatchMethods("WorldBase", new[] { "SetBlockRPC" }, protectionPrefix);
             PatchMethods("GameManager", new[] { "SetBlocksRPC", "DropContentOfLootContainerServer" }, protectionPrefix);
             PatchMethods("LootManager", new[] { "LootContainerOpened" }, protectionPrefix);
             PatchMethods("QuestEventManager", new[] { "OpenedContainer" }, protectionPrefix);
             PatchMethods("XUiC_LootWindowGroup", new[] { "OpenLooting" }, protectionPrefix);
             PatchMethods("TEFeatureStorage", new[] { "OnLockRequestServer" }, protectionPrefix);
+
+            // Torby z zombie
+            PatchMethods("LootManager", new[] { "LootBagOpened" }, protectionPrefix);
+
+            // Drzwi, bramy, przyciski
+            PatchMethods("TileEntityComposite", new[] { "OnBlockTriggered" }, protectionPrefix);
 
             // Diagnostic patches - find the real container open method
             PatchDiagnosticMethods(protectionPrefix);
