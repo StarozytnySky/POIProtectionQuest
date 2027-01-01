@@ -6,7 +6,7 @@ using POIProtectionQuest.Integration;
 
 namespace POIProtectionQuest.Runtime
 {
-    /// <summary>Maintains seamless owner/locked HUD buffs while players stand inside a protected POI.</summary>
+    /// <summary>Maintains seamless owner/locked HUD buffs while players stand inside a physically locked POI.</summary>
     internal sealed class NotificationManager
     {
         private readonly PoiLeaseManager _leases;
@@ -15,10 +15,6 @@ namespace POIProtectionQuest.Runtime
         private readonly Dictionary<int, NotificationState> _states = new Dictionary<int, NotificationState>();
         private DateTime _nextRefreshUtc = DateTime.MinValue;
 
-        /// <summary>Initializes the notification manager.</summary>
-        /// <param name="leases">The active POI lease manager.</param>
-        /// <param name="access">The access resolver.</param>
-        /// <param name="configuration">The active PPQ configuration.</param>
         public NotificationManager(PoiLeaseManager leases, AccessResolver access, PpqConfiguration configuration)
         {
             _leases = leases;
@@ -26,9 +22,6 @@ namespace POIProtectionQuest.Runtime
             _configuration = configuration;
         }
 
-        /// <summary>Updates HUD state for players who are currently inside a protected POI.</summary>
-        /// <param name="world">The authoritative game world.</param>
-        /// <param name="nowUtc">The current UTC timestamp.</param>
         public void Update(object world, DateTime nowUtc)
         {
             if (!_configuration.NotificationsEnabled || nowUtc < _nextRefreshUtc) return;
@@ -41,8 +34,10 @@ namespace POIProtectionQuest.Runtime
                 if (!ReflectionAccess.TryInt(ReflectionAccess.GetMember(player, "entityId", "EntityId"), out int entityId)) continue;
                 object? position = ReflectionAccess.Invoke(player, "GetPosition") ?? ReflectionAccess.GetMember(player, "position", "Position");
                 if (!ReflectionAccess.TryReadVector(position, out float x, out float y, out float z)) continue;
+
                 if (!_leases.TryFindAt((int)Math.Floor(x), (int)Math.Floor(y), (int)Math.Floor(z), nowUtc, out PoiLeaseSnapshot? lease)
-                    || lease == null)
+                    || lease == null
+                    || !lease.IsPhysicallyLocked)   // <-- only after physical activation (flag / manual lock)
                 {
                     RemoveState(player, entityId);
                     continue;
@@ -73,8 +68,8 @@ namespace POIProtectionQuest.Runtime
                 if (stateChanged && _configuration.UseChatFallback)
                 {
                     string message = allowed
-                        ? "[00D46A]PPQ[-] Access granted. You may loot, damage, and interact with this quest-protected POI."
-                        : "[FF5A5A]PPQ[-] Access denied. This POI is reserved by another player's active quest; looting, damage, and interaction are blocked.";
+                        ? "[00D46A]PPQ[-] You may loot, damage, and interact with this protected POI."
+                        : "[FF5A5A]PPQ[-] This POI is reserved by another player. Looting, damage, and interaction are blocked.";
                     PpqRuntime.SendPrivateMessage(entityId, message);
                 }
 
@@ -88,14 +83,12 @@ namespace POIProtectionQuest.Runtime
             }
         }
 
-        /// <summary>Clears local notification bookkeeping.</summary>
         public void Clear()
         {
             _states.Clear();
             _nextRefreshUtc = DateTime.MinValue;
         }
 
-        /// <summary>Returns true when the buff has reached its configured renewal window.</summary>
         private bool ShouldRefreshBuff(bool stateChanged, DateTime lastRefreshUtc, DateTime nowUtc)
         {
             if (stateChanged || lastRefreshUtc == DateTime.MinValue) return true;
@@ -104,7 +97,6 @@ namespace POIProtectionQuest.Runtime
             return nowUtc - lastRefreshUtc >= TimeSpan.FromSeconds(refreshInterval);
         }
 
-        /// <summary>Removes the tracked buff when a player leaves every protected POI.</summary>
         private void RemoveState(object player, int entityId)
         {
             if (_states.Remove(entityId) && _configuration.UseBuffs)
@@ -116,7 +108,6 @@ namespace POIProtectionQuest.Runtime
             }
         }
 
-        /// <summary>Finds an online player by entity identifier.</summary>
         private static object? FindPlayer(object world, int entityId)
         {
             object? players = ReflectionAccess.GetMember(ReflectionAccess.GetMember(world, "Players", "players"), "dict", "Dict");
@@ -128,14 +119,9 @@ namespace POIProtectionQuest.Runtime
             return null;
         }
 
-        /// <summary>Applies or refreshes one PPQ HUD buff through the public game API.</summary>
-        /// <param name="player">The target player entity.</param>
-        /// <param name="buffName">The buff identifier.</param>
-        /// <param name="durationSeconds">The requested buff duration.</param>
         private static void ApplyBuff(object player, string buffName, int durationSeconds)
         {
             if (!(player is EntityPlayer entityPlayer)) return;
-
             try
             {
                 entityPlayer.Buffs.AddBuff(buffName, -1, true, false, durationSeconds, string.Empty);
@@ -146,13 +132,9 @@ namespace POIProtectionQuest.Runtime
             }
         }
 
-        /// <summary>Removes one PPQ HUD buff through the public game API.</summary>
-        /// <param name="player">The target player entity.</param>
-        /// <param name="buffName">The buff identifier.</param>
         private static void RemoveBuff(object player, string buffName)
         {
             if (!(player is EntityPlayer entityPlayer)) return;
-
             try
             {
                 entityPlayer.Buffs.RemoveBuff(buffName);

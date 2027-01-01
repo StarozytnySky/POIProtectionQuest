@@ -73,7 +73,7 @@ namespace POIProtectionQuest.Commands
             foreach (PoiLeaseSnapshot lease in leases)
             {
                 double seconds = Math.Max(0, (lease.ExpiresAtUtc - DateTime.UtcNow).TotalSeconds);
-                string type = lease.IsManual ? "manual" : "quest";
+                string type = lease.IsManual ? "manual" : (lease.IsPhysicallyLocked ? "quest" : "pending");
                 PpqRuntime.SendPrivateMessage(senderEntityId, "[00D46A]PPQ[-] " + lease.PoiName
                     + " | owner=" + lease.OwnerId + " | " + type + " | expires in " + seconds.ToString("0.0") + "s");
             }
@@ -89,8 +89,9 @@ namespace POIProtectionQuest.Commands
             }
 
             double seconds = Math.Max(0, (lease.ExpiresAtUtc - DateTime.UtcNow).TotalSeconds);
+            string type = lease.IsManual ? "manual" : (lease.IsPhysicallyLocked ? "quest (physically locked)" : "quest (pending activation)");
             PpqRuntime.SendPrivateMessage(senderEntityId, "[00D46A]PPQ[-] " + lease.PoiName
-                + " | owner=" + lease.OwnerId + " | " + (lease.IsManual ? "manual" : "quest")
+                + " | owner=" + lease.OwnerId + " | " + type
                 + " | expires in " + seconds.ToString("0.0") + "s | key=" + lease.PoiKey);
         }
 
@@ -116,9 +117,15 @@ namespace POIProtectionQuest.Commands
         {
             if (string.Equals(target, "all", StringComparison.OrdinalIgnoreCase))
             {
+                // Only release manual leases. Active quest leases are never force-released.
                 PoiLeaseSnapshot[] all = PpqRuntime.Leases.GetSnapshots(DateTime.UtcNow).ToArray();
-                foreach (PoiLeaseSnapshot activeLease in all) PpqRuntime.Leases.ReleasePoi(activeLease.PoiKey);
-                PpqRuntime.SendPrivateMessage(senderEntityId, "[00D46A]PPQ[-] Released " + all.Length + " POI protection lease(s).");
+                int released = 0;
+                foreach (PoiLeaseSnapshot activeLease in all)
+                {
+                    if (activeLease.IsManual && PpqRuntime.Leases.ReleasePoi(activeLease.PoiKey))
+                        released++;
+                }
+                PpqRuntime.SendPrivateMessage(senderEntityId, "[00D46A]PPQ[-] Released " + released + " manual POI lock(s). Active quest POIs were left untouched.");
                 return;
             }
 
@@ -129,8 +136,17 @@ namespace POIProtectionQuest.Commands
                 return;
             }
 
-            PpqRuntime.Leases.ReleasePoi(lease.PoiKey);
-            PpqRuntime.SendPrivateMessage(senderEntityId, "[00D46A]PPQ[-] Protection released for " + lease.PoiName + ".");
+            if (!lease.IsManual)
+            {
+                PpqRuntime.SendPrivateMessage(senderEntityId,
+                    "[FFB45E]PPQ[-] Cannot release an active quest POI. Protection ends only when the quest finishes or the owner disconnects.");
+                return;
+            }
+
+            if (PpqRuntime.Leases.ReleasePoi(lease.PoiKey))
+                PpqRuntime.SendPrivateMessage(senderEntityId, "[00D46A]PPQ[-] Manual protection released for " + lease.PoiName + ".");
+            else
+                PpqRuntime.SendPrivateMessage(senderEntityId, "[FFB45E]PPQ[-] Could not release the POI.");
         }
 
         private static bool TryGetSender(int entityId, out object? player, out int x, out int y, out int z)

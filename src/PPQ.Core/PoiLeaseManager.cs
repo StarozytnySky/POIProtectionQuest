@@ -164,12 +164,14 @@ namespace POIProtectionQuest.Core
             }
         }
 
-        /// <summary>Immediately releases a specific POI lease.</summary>
+        /// <summary>Immediately releases a specific POI lease. Returns false for active quest leases (admin cannot force-release them).</summary>
         public bool ReleasePoi(string poiKey)
         {
             lock (_sync)
             {
-                if (!_leases.ContainsKey(poiKey)) return false;
+                if (!_leases.TryGetValue(poiKey, out Lease? lease)) return false;
+                // Active quest leases (non-manual) cannot be force-released by admin.
+                if (!lease.IsManual) return false;
                 RemoveLease(poiKey);
                 return true;
             }
@@ -265,9 +267,12 @@ namespace POIProtectionQuest.Core
 
         private static PoiLeaseSnapshot ToSnapshot(Lease lease)
         {
+            bool physicallyLocked = lease.IsManual
+                || lease.Sources.Keys.Any(id => id.StartsWith("vanilla:", StringComparison.OrdinalIgnoreCase));
             return new PoiLeaseSnapshot(lease.PoiKey, lease.PoiName, lease.OwnerId,
                 lease.OwnerEntityId, lease.Bounds, lease.ExpiresAtUtc, lease.IsManual,
-                lease.Sources.Count(source => !source.Value.IsInGracePeriod));
+                lease.Sources.Count(source => !source.Value.IsInGracePeriod),
+                physicallyLocked);
         }
 
         private sealed class Lease
