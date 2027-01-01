@@ -35,7 +35,10 @@ namespace POIProtectionQuest.Integration
             if (protectionPrefix == null)
                 throw new MissingMethodException(typeof(HarmonyInterceptors).FullName, nameof(HarmonyInterceptors.ProtectionPrefix));
 
-            PatchMethods("Block", new[] { "DamageBlock", "OnBlockActivated" }, protectionPrefix);
+            PatchDiagnosticTargeted(protectionPrefix);
+            PatchBroadDiagnostic(protectionPrefix);
+
+            PatchMethods("Block", new[] { "DamageBlock", "OnBlockDamaged", "OnBlockActivated" }, protectionPrefix);
             PatchMethods("World", new[] { "SetBlock", "SetBlocksRPC" }, protectionPrefix);
             PatchMethods("WorldBase", new[] { "SetBlockRPC" }, protectionPrefix);
             PatchMethods("GameManager", new[] { "SetBlocksRPC", "DropContentOfLootContainerServer" }, protectionPrefix);
@@ -187,6 +190,107 @@ namespace POIProtectionQuest.Integration
             }
         }
 
+private void PatchBroadDiagnostic(MethodInfo protectionPrefix)
+{
+    Log.Out("[PPQ] Starting broad diagnostic (spam types excluded)");
+
+    string[] types = {
+        "ItemActionAttack", "ItemActionMelee", "ItemActionRanged",
+        "ItemActionDynamic", "ItemActionDynamicMelee",
+        "Block",
+        "EntityLootContainer", "LootManager",
+        "TEFeatureStorage"
+    };
+
+    foreach (var typeName in types)
+    {
+        var type = ReflectionAccess.FindLoadedType(typeName);
+        if (type == null)
+        {
+            Log.Out($"[PPQ] Broad: type {typeName} not found");
+            continue;
+        }
+
+        int patched = 0;
+        var methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+
+        foreach (var method in methods)
+        {
+            if (method.IsSpecialName || method.Name.StartsWith("get_") || method.Name.StartsWith("set_"))
+                continue;
+
+            if (method.Name.Contains("Update") || method.Name.Contains("Tick") || method.Name.Contains("Particle")
+                || method.Name.Contains("Gravity") || method.Name.Contains("Transform") || method.Name == "Write")
+                continue;
+
+            try
+            {
+                _harmony.Patch(method, prefix: new HarmonyMethod(protectionPrefix));
+                patched++;
+            }
+            catch { }
+        }
+
+        Log.Out($"[PPQ] Broad: {typeName} — patched {patched} methods");
+    }
+}
+
+        private void PatchDiagnosticTargeted(MethodInfo protectionPrefix)
+        {
+            // Most likely for tools/weapons hitting blocks
+            TryPatchAndLog("ItemActionAttack", "Hit", protectionPrefix);
+            TryPatchAndLog("ItemActionMelee", "Hit", protectionPrefix);
+            TryPatchAndLog("ItemActionRanged", "Hit", protectionPrefix);
+
+            // Block damage (Adamant uses these)
+            TryPatchAndLog("Block", "DamageBlock", protectionPrefix);
+            TryPatchAndLog("Block", "OnBlockDamaged", protectionPrefix);
+
+            // World / GameManager block changes
+            TryPatchAndLog("World", "SetBlock", protectionPrefix);
+            TryPatchAndLog("World", "SetBlocksRPC", protectionPrefix);
+            TryPatchAndLog("GameManager", "ChangeBlocks", protectionPrefix);
+            TryPatchAndLog("GameManager", "SetBlocksRPC", protectionPrefix);
+
+            // Loot bags / dropped containers
+            TryPatchAndLog("EntityLootContainer", "OnEntityActivate", protectionPrefix);
+            TryPatchAndLog("EntityItem", "OnEntityActivate", protectionPrefix);
+            TryPatchAndLog("LootManager", "LootContainerOpened", protectionPrefix);
+            TryPatchAndLog("GameManager", "DropContentOfLootContainerServer", protectionPrefix);
+        }
+
+        private void TryPatchAndLog(string typeName, string methodName, MethodInfo prefix)
+        {
+            var type = ReflectionAccess.FindLoadedType(typeName);
+            if (type == null)
+            {
+                Log.Out($"[PPQ] Diagnostic: type {typeName} not found");
+                return;
+            }
+
+            var methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                              .Where(m => m.Name == methodName)
+                              .ToArray();
+
+            if (methods.Length == 0)
+            {
+                Log.Out($"[PPQ] Diagnostic: {typeName}.{methodName} not found");
+                return;
+            }
+
+            foreach (var method in methods)
+            {
+                try
+                {
+                    _harmony.Patch(method, prefix: new HarmonyMethod(prefix));
+                    Log.Out($"[PPQ] Diagnostic PATCHED: {typeName}.{methodName}");
+                }
+                catch (Exception ex)
+                {
+                    Log.Out($"[PPQ] Diagnostic FAILED to patch {typeName}.{methodName}: {ex.Message}");
+                }
+            }
+        }
 
 
     }
@@ -196,6 +300,17 @@ namespace POIProtectionQuest.Integration
     {
         public static bool ProtectionPrefix(object? __instance, object?[] __args, MethodBase __originalMethod)
         {
+
+        string methodName = __originalMethod?.Name ?? "";
+
+            // Ignoruj metody, które spamią
+            if (methodName.Contains("Gravity") || methodName.Contains("Transform") || methodName == "Write"
+                || methodName.Contains("Update") || methodName.Contains("Tick") || methodName.Contains("Particle"))
+                return true; // przepuść bez logowania
+
+            string fullName = __originalMethod?.DeclaringType?.Name + "." + methodName;
+            Log.Out($"[PPQ] CALL: {fullName}");
+
             try
             {
                 bool allow = PpqRuntime.ShouldAllow(__originalMethod, __instance, __args);

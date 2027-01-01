@@ -61,43 +61,45 @@ namespace POIProtectionQuest.Integration
             return Evaluate(x2, y2, z2, actorEntityId);
         }
 
-        private bool TryExtractOnLockRequest(object? instance, object?[]? args, out int x, out int y, out int z, out int actorId)
-        {
-            x = y = z = actorId = 0;
-            if (instance == null || args == null) return false;
+          private bool TryExtractOnLockRequest(object? instance, object?[]? args, out int x, out int y, out int z, out int actorId)
+          {
+              x = y = z = actorId = 0;
+              if (instance == null || args == null) return false;
 
-            // Find entityId in arguments (typically first int)
-            foreach (object? arg in args)
-            {
-                if (arg is int id && id > 0)
-                {
-                    actorId = id;
-                    break;
-                }
-            }
-            if (actorId <= 0) return false;
+              // Find entityId in arguments (typically first int)
+              foreach (object? arg in args)
+              {
+                  if (arg is int id && id > 0)
+                  {
+                      actorId = id;
+                      break;
+                  }
+              }
+              if (actorId <= 0) return false;
 
-            // Get position from instance.ToWorldPos()
-            var toWorldPos = instance.GetType().GetMethod("ToWorldPos");
-            if (toWorldPos == null) return false;
+              // Get position from instance.ToWorldPos()
+              var toWorldPos = instance.GetType().GetMethod("ToWorldPos");
+              if (toWorldPos == null) return false;
 
-            object? pos = toWorldPos.Invoke(instance, null);
-            if (pos == null) return false;
+              object? pos = toWorldPos.Invoke(instance, null);
+              if (pos == null) return false;
 
-            var posType = pos.GetType();
-            var xProp = posType.GetProperty("x") ?? posType.GetField("x");
-            var yProp = posType.GetProperty("y") ?? posType.GetField("y");
-            var zProp = posType.GetProperty("z") ?? posType.GetField("z");
+              var posType = pos.GetType();
 
-            if (xProp != null && yProp != null && zProp != null)
-            {
-                x = Convert.ToInt32(xProp is PropertyInfo xp ? xp.GetValue(pos) : ((FieldInfo)xProp).GetValue(pos));
-                y = Convert.ToInt32(yProp is PropertyInfo yp ? yp.GetValue(pos) : ((FieldInfo)yProp).GetValue(pos));
-                z = Convert.ToInt32(zProp is PropertyInfo zp ? zp.GetValue(pos) : ((FieldInfo)zProp).GetValue(pos));
-                return true;
-            }
-            return false;
-        }
+              // Try property first, then field
+              object? xVal = posType.GetProperty("x")?.GetValue(pos) ?? posType.GetField("x")?.GetValue(pos);
+              object? yVal = posType.GetProperty("y")?.GetValue(pos) ?? posType.GetField("y")?.GetValue(pos);
+              object? zVal = posType.GetProperty("z")?.GetValue(pos) ?? posType.GetField("z")?.GetValue(pos);
+
+              if (xVal != null && yVal != null && zVal != null)
+              {
+                  x = Convert.ToInt32(xVal);
+                  y = Convert.ToInt32(yVal);
+                  z = Convert.ToInt32(zVal);
+                  return true;
+              }
+              return false;
+          }
 
         private bool TryExtractTyped(MethodBase? method, object?[]? args, object? instance,
             out int x, out int y, out int z, out int actorId)
